@@ -7,6 +7,21 @@
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DISIFY_TIMEOUT_MS = 4000;
+const PERSONAL_EMAIL_ERROR = "Please use your company work email. Personal and disposable email providers aren’t accepted.";
+// Checked locally first so common free providers are refused even if DISIFY is down or unset.
+const PERSONAL_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "rocketmail.com",
+  "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
+  "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net", "mail.com",
+  "yandex.com", "yandex.ru", "zoho.com", "zohomail.com", "tutanota.com", "tuta.io",
+  "fastmail.com", "hey.com", "qq.com", "163.com", "126.com", "naver.com", "rediffmail.com",
+]);
+// Also catches country variants such as yahoo.co.uk, hotmail.fr, outlook.de, live.ca.
+const PERSONAL_DOMAIN_RE = /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|aol|gmx|yandex)\.[a-z.]{2,6}$/;
+
+function isPersonalDomain(domain) {
+  return PERSONAL_DOMAINS.has(domain) || PERSONAL_DOMAIN_RE.test(domain);
+}
 
 // Domain-only request: never send the mailbox name or inquiry to DISIFY.
 async function checkWorkDomain(domain, apiKey) {
@@ -32,12 +47,10 @@ async function checkWorkDomain(domain, apiKey) {
   if (!Array.isArray(signals) || !signals.every(signal => typeof signal === "string")) {
     throw new Error("Incomplete domain check");
   }
-  if (result.disposable) {
-    return { error: "Please use your company work email. Personal and disposable email providers aren’t accepted." };
-  }
+  if (result.free || result.disposable) return { error: PERSONAL_EMAIL_ERROR };
   if (signals.includes("dns_indeterminate")) throw new Error("Domain check inconclusive");
   if (!result.dns) return { error: "We couldn’t find mail service for that domain. Please check your work email." };
-  return { personal: result.free };
+  return {};
 }
 
 export default async function handler(req, res) {
@@ -74,7 +87,10 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Message must be between 10 and 4000 characters." });
   }
 
-  const domain = email.split("@")[1].toLowerCase();
+  const domain = email.split("@")[1].toLowerCase().replace(/\.$/, "");
+  if (isPersonalDomain(domain)) {
+    return res.status(400).json({ error: PERSONAL_EMAIL_ERROR });
+  }
 
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.CONTACT_FROM;
@@ -91,10 +107,6 @@ export default async function handler(req, res) {
     if (!disifyKey) throw new Error("Missing DISIFY key");
     const result = await checkWorkDomain(domain, disifyKey);
     if (result.error) return res.status(400).json({ error: result.error });
-    if (result.personal) {
-      subjectPrefix = "[personal email] ";
-      notice = `Personal email provider (${domain}).`;
-    }
   } catch {
     // Never log vendor payloads, request details, or credentials.
     console.error("DISIFY domain check unavailable or inconclusive.");

@@ -44,13 +44,14 @@ function assertUnverified(result) {
   assert.deepEqual(result.errors.mock.calls.map(call => call.arguments),
     [['DISIFY domain check unavailable or inconclusive.']]);
 }
-function assertPersonal(result, domain) {
-  assertForwarded(result, '[personal email] ', `Personal email provider (${domain}).`);
-  assert.equal(result.calls[0].options.body.toString(), 'domain=' + domain);
+function assertPersonal(result) {
+  assert.equal(result.res.code, 400);
+  assert.match(result.res.data.error, /company work email/);
+  assert.equal(result.sends.length, 0);
 }
 
 for (const [name, verdict, code] of [
-  ['personal provider', { ...core, domain: 'outlook.com', free: true, whitelist: true }, 200],
+  ['personal provider', { ...core, domain: 'freemail.test', free: true, whitelist: true }, 400],
   ['disposable provider', { ...core, disposable: true, dns: false, signals: ['keyword_match', 'no_mx_records'] }, 400],
   ['invalid domain', { format: false }, 400],
   ['no mail DNS', { ...core, dns: false, signals: ['no_mx_records'] }, 400],
@@ -67,14 +68,12 @@ for (const [name, verdict, code] of [
   ['non-string signal', { ...core, signals: [null] }, 200],
   ['null response', null, 200],
 ]) test(name + (code === 400 ? ' never reaches Resend' : ' forwards marked'), async t => {
-  const body = name === 'personal provider' ? { ...inquiry, email: 'synthetic@outlook.com' } : inquiry;
+  const body = name === 'personal provider' ? { ...inquiry, email: 'synthetic@freemail.test' } : inquiry;
   const result = await submit(t, { body, verdict });
   if (code === 400) {
     assert.equal(result.res.code, 400);
     assert.equal(result.sends.length, 0);
     assert.equal(typeof result.res.data.error, 'string');
-  } else if (name === 'personal provider') {
-    assertPersonal(result, 'outlook.com');
   } else {
     assertUnverified(result);
   }
@@ -159,14 +158,14 @@ test('Resend failure is still a failure after eligibility check', async t => {
 });
 
 for (const email of ['synthetic@gmail.com', '  Synthetic+partner@GMAIL.COM  ']) {
-  test('Gmail forwards as personal email: ' + email, async t => {
+  test('Gmail is rejected: ' + email, async t => {
     assertPersonal(await submit(t, { body: { ...inquiry, email },
-      verdict: { ...core, domain: 'gmail.com', free: true } }), 'gmail.com');
+      verdict: { ...core, domain: 'gmail.com', free: true } }));
   });
 }
-test('Gmail uses the DISIFY personal-provider verdict', async t => {
+test('Gmail is rejected before DISIFY is called', async t => {
   assertPersonal(await submit(t, { body: { ...inquiry, email: 'synthetic@gmail.com' },
-    verdict: { ...core, domain: 'gmail.com', free: true } }), 'gmail.com');
+    verdict: { ...core, domain: 'gmail.com', free: true } }));
 });
 for (const domain of ['gmail.com.acme.test', 'notgmail.com', 'mail.gmail.com']) {
   test('Gmail check uses exact domain equality: ' + domain, async t => {
@@ -193,13 +192,14 @@ test('DISIFY timeout forwards unverified within six seconds', async t => {
     assert.ok(Date.now() - started < 6000);
   } finally { clearInterval(keepAlive); }
 });
-test('non-disposable outlook.com forwards as personal email', async t => {
+test('non-disposable outlook.com is rejected', async t => {
   assertPersonal(await submit(t, { body: { ...inquiry, email: 'synthetic@outlook.com' },
-    verdict: { ...core, domain: 'outlook.com', free: true, disposable: false } }), 'outlook.com');
+    verdict: { ...core, domain: 'outlook.com', free: true, disposable: false } }));
 });
-test('mixed-case padded Gmail forwards with normalized personal marking', async t => {
-  const result = await submit(t, { body: { ...inquiry, email: '  Synthetic+partner@GMAIL.COM  ' },
-    verdict: { ...core, domain: 'gmail.com', free: true } });
-  assertPersonal(result, 'gmail.com');
-  assert.equal(JSON.parse(result.sends[0].options.body).reply_to, 'Synthetic+partner@GMAIL.COM');
-});
+for (const email of ['a@GMAIL.COM', 'a@yahoo.co.uk', 'a@ProtonMail.com', 'a@icloud.com', 'a@hotmail.fr', 'a@gmail.com.']) {
+  test('known personal provider rejected without DISIFY: ' + email, async t => {
+    const result = await submit(t, { body: { ...inquiry, email }, absentKey: true });
+    assertPersonal(result);
+    assert.equal(result.calls.length, 0);
+  });
+}
