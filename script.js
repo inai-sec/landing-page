@@ -323,6 +323,14 @@
       return;
     }
 
+    // Fast feedback only; the server enforces the full check.
+    const emailDomain = payload.email.split("@")[1].toLowerCase();
+    const personalDomains = ["gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "rocketmail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net", "mail.com", "yandex.com", "yandex.ru", "zoho.com", "zohomail.com", "tutanota.com", "tuta.io", "fastmail.com", "hey.com", "qq.com", "163.com", "126.com", "naver.com", "rediffmail.com"];
+    if (personalDomains.includes(emailDomain) || /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|aol|gmx|yandex)\.[a-z.]{2,6}$/.test(emailDomain)) {
+      markInvalid(emailField, "Please use your company work email. Personal email providers aren’t accepted.");
+      return;
+    }
+
     if (payload.message.length < 10) {
       markInvalid(messageField, "Add a sentence of context (at least 10 characters).");
       return;
